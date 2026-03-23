@@ -7,10 +7,12 @@ import { THRESHOLDS } from "@shared/constants/thresholds";
 import { INCIDENT_STATUSES } from "@shared/constants/statuses";
 import { Incident } from "@shared/types/incidents";
 import { SignalEvent } from "@shared/types/events";
+import { OperatorAction } from "@shared/types/operatorActions";
 import { useState, useCallback, useRef, useEffect, useMemo } from "react";
 import { useConnectionStore } from "../connection/store";
 import { fetchLiveSnapshot } from "../live/api";
 import { LiveAlertSnapshot, LiveAssetSnapshot } from "@shared/types/live";
+import { fetchIncidentActions } from "./api";
 
 interface VesselPositionUpdate {
   source: string;
@@ -382,6 +384,18 @@ export function useIncidentEvents(id: string | null) {
   });
 
   return query;
+}
+
+export function useIncidentActions(id: string | null) {
+  const connectionStatus = useConnectionStore((state) => state.status);
+
+  return useQuery<OperatorAction[]>({
+    queryKey: ['incident-actions', id],
+    queryFn: () => fetchIncidentActions(id!),
+    enabled: !!id,
+    refetchInterval: connectionStatus === 'connected' ? 60000 : 15000,
+    refetchOnWindowFocus: false,
+  });
 }
 
 export function useLiveEvents() {

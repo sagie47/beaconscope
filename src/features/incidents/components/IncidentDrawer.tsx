@@ -1,5 +1,6 @@
 import React, { useState } from "react";
 import { useNavigate } from "react-router";
+import { useQueryClient } from "@tanstack/react-query";
 import {
   X,
   MapPin,
@@ -12,15 +13,18 @@ import {
   Ban,
   User,
   MessageSquare,
+  Siren,
 } from "lucide-react";
 import { Incident } from "@shared/types/incidents";
 import { formatDistanceToNow, format } from "date-fns";
 
 import { INCIDENT_STATUSES, INCIDENT_SEVERITIES } from "@shared/constants/statuses";
 import { SignalEvent } from "@shared/types/events";
-import { updateIncident } from "../api";
+import { OperatorActionType } from "@shared/types/operatorActions";
+import { executeIncidentAction, updateIncident } from "../api";
 import { useNotificationStore } from "../../notifications/store";
 import { SarIntel } from "../sar";
+import { useIncidentActions } from "../hooks";
 
 export function IncidentDrawer({
   incident,
@@ -38,15 +42,36 @@ export function IncidentDrawer({
   const [isUpdating, setIsUpdating] = useState(false);
   const navigate = useNavigate();
   const addToast = useNotificationStore((s) => s.addToast);
+  const queryClient = useQueryClient();
+  const { data: actions = [] } = useIncidentActions(incident.id);
 
-  const handleStatusChange = async (newStatus: string) => {
+  const operatorId = assignedTo.trim() || (incident as any).assignedTo || "ops-console";
+
+  const refreshIncidentState = async () => {
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: ["incidents"] }),
+      queryClient.invalidateQueries({ queryKey: ["incident", incident.id] }),
+      queryClient.invalidateQueries({ queryKey: ["incident-actions", incident.id] }),
+      queryClient.invalidateQueries({ queryKey: ["live-events"] }),
+    ]);
+  };
+
+  const handleOperatorAction = async (
+    actionType: OperatorActionType,
+    successMessage: string,
+    payload?: Record<string, unknown>,
+  ) => {
     setIsUpdating(true);
     try {
-      await updateIncident(incident.id, { status: newStatus });
-      addToast("Incident Updated", `Status changed to ${newStatus}`, "success");
-      onClose();
+      await executeIncidentAction(incident.id, {
+        actionType,
+        operatorId,
+        payload,
+      });
+      await refreshIncidentState();
+      addToast("Operator Action", successMessage, "success");
     } catch (e) {
-      addToast("Update Failed", "Could not update incident", "error");
+      addToast("Action Failed", "Could not execute operator action", "error");
     } finally {
       setIsUpdating(false);
     }
@@ -56,6 +81,7 @@ export function IncidentDrawer({
     setIsUpdating(true);
     try {
       await updateIncident(incident.id, { notes });
+      await refreshIncidentState();
       addToast("Notes Saved", "Incident notes have been updated", "success");
     } catch (e) {
       addToast("Save Failed", "Could not save notes", "error");
@@ -68,6 +94,7 @@ export function IncidentDrawer({
     setIsUpdating(true);
     try {
       await updateIncident(incident.id, { assignedTo });
+      await refreshIncidentState();
       addToast("Operator Assigned", `Assigned to ${assignedTo || "unassigned"}`, "success");
     } catch (e) {
       addToast("Assignment Failed", "Could not assign operator", "error");
@@ -363,7 +390,11 @@ export function IncidentDrawer({
           
           <div className="grid grid-cols-2 gap-2">
             <button
-              onClick={() => handleStatusChange("resolved")}
+              onClick={() =>
+                handleOperatorAction("resolve", "Incident resolved", {
+                  reason: notes.trim() || "resolved_from_console",
+                })
+              }
               disabled={isUpdating || incident.status === "resolved"}
               className="flex items-center justify-center py-2 px-3 bg-[#22c55e]/10 hover:bg-[#22c55e]/20 border border-[#22c55e]/30 text-[#22c55e] text-[10px] font-mono uppercase tracking-widest transition-colors disabled:opacity-50"
             >
@@ -371,12 +402,22 @@ export function IncidentDrawer({
               RESOLVE
             </button>
             <button
-              onClick={() => handleStatusChange("dismissed")}
+              onClick={() =>
+                handleOperatorAction("mark_false_positive", "Incident marked false positive")
+              }
               disabled={isUpdating || incident.status === "dismissed"}
               className="flex items-center justify-center py-2 px-3 bg-[#666]/10 hover:bg-[#666]/20 border border-[#666]/30 text-[#999] text-[10px] font-mono uppercase tracking-widest transition-colors disabled:opacity-50"
             >
               <Ban className="w-3 h-3 mr-1.5" />
               FALSE POSITIVE
+            </button>
+            <button
+              onClick={() => handleOperatorAction("escalate", "Incident escalated")}
+              disabled={isUpdating}
+              className="col-span-2 flex items-center justify-center py-2 px-3 bg-[#f97316]/10 hover:bg-[#f97316]/20 border border-[#f97316]/30 text-[#f97316] text-[10px] font-mono uppercase tracking-widest transition-colors disabled:opacity-50"
+            >
+              <Siren className="w-3 h-3 mr-1.5" />
+              ESCALATE PRIORITY
             </button>
           </div>
 
@@ -425,6 +466,43 @@ export function IncidentDrawer({
               SAVE NOTES
             </button>
           </div>
+
+          <div>
+            <div className="flex items-center text-[#666] mb-2">
+              <Clock className="w-3 h-3 mr-1.5" />
+              <span className="text-[10px] font-mono uppercase tracking-widest">ACTION HISTORY</span>
+            </div>
+            {actions.length === 0 ? (
+              <div className="border border-[#1f1f1f] bg-[#0b0b0b] px-3 py-3 text-[10px] font-mono uppercase tracking-[0.16em] text-[#666]">
+                /NO_OPERATOR_ACTIONS
+              </div>
+            ) : (
+              <div className="space-y-2">
+                {actions.slice(0, 6).map((action) => (
+                  <div key={action.id} className="border border-[#1f1f1f] bg-[#0b0b0b] px-3 py-3">
+                    <div className="flex items-center justify-between gap-3">
+                      <div>
+                        <div className="text-[10px] font-mono uppercase tracking-widest text-zinc-200">
+                          {formatActionLabel(action.actionType)}
+                        </div>
+                        <div className="mt-1 text-[10px] font-mono uppercase tracking-[0.16em] text-[#666]">
+                          {(action.operatorId || "unknown").toUpperCase()}
+                        </div>
+                      </div>
+                      <div className="text-[10px] font-mono uppercase tracking-[0.16em] text-[#666]">
+                        {formatDistanceToNow(new Date(action.createdAt), { addSuffix: true })}
+                      </div>
+                    </div>
+                    {action.payload && Object.keys(action.payload).length > 0 && (
+                      <div className="mt-2 text-[10px] font-mono leading-5 text-zinc-400">
+                        {formatActionPayload(action.payload)}
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
         </div>
       </div>
     </div>
@@ -457,6 +535,16 @@ function formatRelativeMinutes(value: number) {
   const hours = Math.floor(value / 60);
   const minutes = Math.round(value % 60);
   return minutes === 0 ? `${hours} hr` : `${hours} hr ${minutes} min`;
+}
+
+function formatActionLabel(actionType: OperatorActionType) {
+  return actionType.replace(/_/g, " ");
+}
+
+function formatActionPayload(payload: Record<string, unknown>) {
+  return Object.entries(payload)
+    .map(([key, value]) => `${key}: ${String(value)}`)
+    .join(" // ");
 }
 
 function DetailRow({
