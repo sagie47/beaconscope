@@ -1,9 +1,12 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { fetchReceivers } from './api';
+import { fetchReceivers, fetchSourceHealth, fetchSystemHealth } from './api';
 import { useSocketSubscription } from '../connection/hooks';
 import { WEBSOCKET_EVENTS } from "@shared/types/websocket";
 import { ReceiverStation } from "@shared/types/receivers";
 import { useConnectionStore } from '../connection/store';
+
+const LIVE_REFETCH_MS = 15000;
+const CONNECTED_REFETCH_MS = 60000;
 
 export function useReceivers() {
   const queryClient = useQueryClient();
@@ -12,7 +15,7 @@ export function useReceivers() {
   const query = useQuery({
     queryKey: ['receivers'],
     queryFn: fetchReceivers,
-    refetchInterval: connectionStatus === 'connected' ? 60000 : 15000,
+    refetchInterval: connectionStatus === 'connected' ? CONNECTED_REFETCH_MS : LIVE_REFETCH_MS,
     refetchOnWindowFocus: false,
   });
 
@@ -30,4 +33,26 @@ export function useReceivers() {
   });
 
   return query;
+}
+
+export function useSystemHealth() {
+  const connectionStatus = useConnectionStore((state) => state.status);
+
+  return useQuery({
+    queryKey: ['system-health'],
+    queryFn: fetchSystemHealth,
+    refetchInterval: connectionStatus === 'connected' ? CONNECTED_REFETCH_MS : LIVE_REFETCH_MS,
+    refetchOnWindowFocus: false,
+  });
+}
+
+export function useSourceHealth() {
+  const connectionStatus = useConnectionStore((state) => state.status);
+
+  return useQuery({
+    queryKey: ['source-health'],
+    queryFn: fetchSourceHealth,
+    refetchInterval: connectionStatus === 'connected' ? CONNECTED_REFETCH_MS : LIVE_REFETCH_MS,
+    refetchOnWindowFocus: false,
+  });
 }
