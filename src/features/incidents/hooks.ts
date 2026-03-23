@@ -8,6 +8,9 @@ import { INCIDENT_STATUSES } from "@shared/constants/statuses";
 import { Incident } from "@shared/types/incidents";
 import { SignalEvent } from "@shared/types/events";
 import { useState, useCallback, useRef, useEffect, useMemo } from "react";
+import { useConnectionStore } from "../connection/store";
+import { fetchLiveSnapshot } from "../live/api";
+import { LiveAlertSnapshot, LiveAssetSnapshot } from "@shared/types/live";
 
 interface VesselPositionUpdate {
   source: string;
@@ -22,13 +25,91 @@ interface VesselPositionUpdate {
   metadata?: Record<string, unknown>;
 }
 
+const LIVE_SNAPSHOT_POLL_INTERVAL_MS = 15000;
+const LIVE_SNAPSHOT_RETENTION_MS = 15 * 60 * 1000;
+
+function mergeAssetSnapshot(
+  entityMap: Map<string, VesselPositionUpdate>,
+  assets: LiveAssetSnapshot[],
+  retentionMs: number,
+) {
+  let changed = false;
+  const cutoff = Date.now() - retentionMs;
+
+  for (const asset of assets) {
+    const previous = entityMap.get(asset.assetId);
+    if (
+      !previous ||
+      previous.timestamp !== asset.timestamp ||
+      previous.lat !== asset.lat ||
+      previous.lng !== asset.lng ||
+      previous.heading !== asset.heading ||
+      previous.speed !== asset.speed ||
+      previous.altitude !== asset.altitude
+    ) {
+      entityMap.set(asset.assetId, asset);
+      changed = true;
+    }
+  }
+
+  for (const [id, item] of entityMap) {
+    const ts = Date.parse(item.timestamp);
+    if (Number.isFinite(ts) && ts < cutoff) {
+      entityMap.delete(id);
+      changed = true;
+    }
+  }
+
+  return changed;
+}
+
+function pruneAndLimitAlerts(items: AlertData[], maxAlerts: number) {
+  const now = Date.now();
+  return items
+    .filter((alert) => {
+      const expiresAt = Date.parse(alert.expires);
+      return Number.isFinite(expiresAt) ? expiresAt > now - 5 * 60 * 1000 : true;
+    })
+    .slice(0, maxAlerts);
+}
+
 export function useVessels(): VesselPositionUpdate[] {
   const [revision, setRevision] = useState(0);
+  const connectionStatus = useConnectionStore((state) => state.status);
+  const setStatus = useConnectionStore((state) => state.setStatus);
+  const setLastMessageAt = useConnectionStore((state) => state.setLastMessageAt);
   const entityMapRef = useRef<Map<string, VesselPositionUpdate>>(new Map());
   const bufferRef = useRef<Record<string, VesselPositionUpdate>>({});
   const isFlushingRef = useRef(false);
   const retentionMs = 15 * 60 * 1000;
   const maxItems = 2000;
+
+  const { data: liveSnapshot } = useQuery({
+    queryKey: ['live-snapshot'],
+    queryFn: fetchLiveSnapshot,
+    staleTime: 5000,
+    refetchInterval: connectionStatus === 'connected' ? 30000 : LIVE_SNAPSHOT_POLL_INTERVAL_MS,
+    refetchOnWindowFocus: false,
+  });
+
+  useEffect(() => {
+    if (!liveSnapshot?.assets?.length) {
+      return;
+    }
+
+    setLastMessageAt(liveSnapshot.generatedAt);
+    if (connectionStatus === 'disconnected' || connectionStatus === 'error') {
+      setStatus('polling');
+    }
+
+    const relevantAssets = liveSnapshot.assets.filter((asset) =>
+      asset.assetType === 'vessel' || asset.assetType === 'aircraft' || asset.assetType === 'satellite',
+    );
+
+    if (mergeAssetSnapshot(entityMapRef.current, relevantAssets, LIVE_SNAPSHOT_RETENTION_MS)) {
+      setRevision((value) => value + 1);
+    }
+  }, [connectionStatus, liveSnapshot, setLastMessageAt, setStatus]);
 
   useSocketSubscription((type, payload) => {
     if (type === WEBSOCKET_EVENTS.POSITION_UPDATE) {
@@ -130,7 +211,30 @@ export interface AlertData {
 
 export function useAlerts(): AlertData[] {
   const [alerts, setAlerts] = useState<AlertData[]>([]);
+  const connectionStatus = useConnectionStore((state) => state.status);
   const maxAlerts = 250;
+
+  const { data: liveSnapshot } = useQuery({
+    queryKey: ['live-snapshot'],
+    queryFn: fetchLiveSnapshot,
+    staleTime: 5000,
+    refetchInterval: connectionStatus === 'connected' ? 30000 : LIVE_SNAPSHOT_POLL_INTERVAL_MS,
+    refetchOnWindowFocus: false,
+  });
+
+  useEffect(() => {
+    if (!liveSnapshot?.alerts) {
+      return;
+    }
+
+    setAlerts((prev) => {
+      const byId = new Map(prev.map((alert) => [alert.alertId, alert]));
+      for (const alert of liveSnapshot.alerts as LiveAlertSnapshot[]) {
+        byId.set(alert.alertId, alert);
+      }
+      return pruneAndLimitAlerts(Array.from(byId.values()).sort((left, right) => Date.parse(right.timestamp) - Date.parse(left.timestamp)), maxAlerts);
+    });
+  }, [liveSnapshot?.alerts]);
 
   useSocketSubscription((type, payload) => {
     if (type === WEBSOCKET_EVENTS.ALERT_UPSERT) {
@@ -173,8 +277,7 @@ export function useIncidentPath(incidentId: string | null): PathPoint[] {
     }
 
     // Fetch existing events for this incident
-    fetch(`/api/incidents/${incidentId}/events`)
-      .then(res => res.json())
+    fetchIncidentEvents(incidentId)
       .then(events => {
         const points = events.map((e: any) => ({
           lat: e.lat || e.estimatedLat,
@@ -204,10 +307,13 @@ export function useIncidentPath(incidentId: string | null): PathPoint[] {
 export function useIncidents() {
   const queryClient = useQueryClient();
   const addToast = useNotificationStore((state) => state.addToast);
+  const connectionStatus = useConnectionStore((state) => state.status);
 
   const query = useQuery({
     queryKey: ['incidents'],
     queryFn: fetchIncidents,
+    refetchInterval: connectionStatus === 'connected' ? 60000 : 15000,
+    refetchOnWindowFocus: false,
   });
 
   useSocketSubscription((type, payload) => {
@@ -243,20 +349,27 @@ export function useIncidents() {
 }
 
 export function useIncident(id: string | null) {
+  const connectionStatus = useConnectionStore((state) => state.status);
+
   return useQuery({
     queryKey: ['incident', id],
     queryFn: () => fetchIncident(id!),
     enabled: !!id,
+    refetchInterval: connectionStatus === 'connected' ? 60000 : 15000,
+    refetchOnWindowFocus: false,
   });
 }
 
 export function useIncidentEvents(id: string | null) {
   const queryClient = useQueryClient();
+  const connectionStatus = useConnectionStore((state) => state.status);
 
   const query = useQuery({
     queryKey: ['incident-events', id],
     queryFn: () => fetchIncidentEvents(id!),
     enabled: !!id,
+    refetchInterval: connectionStatus === 'connected' ? 60000 : 15000,
+    refetchOnWindowFocus: false,
   });
 
   useSocketSubscription((type, payload) => {
@@ -273,11 +386,14 @@ export function useIncidentEvents(id: string | null) {
 
 export function useLiveEvents() {
   const queryClient = useQueryClient();
+  const connectionStatus = useConnectionStore((state) => state.status);
 
   const query = useQuery({
     queryKey: ['live-events'],
     queryFn: () => fetchRecentEvents(100),
     staleTime: 30000,
+    refetchInterval: connectionStatus === 'connected' ? 60000 : 15000,
+    refetchOnWindowFocus: false,
   });
 
   useSocketSubscription((type, payload) => {

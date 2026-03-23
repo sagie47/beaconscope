@@ -19,6 +19,7 @@ import { WEBSOCKET_EVENTS } from '../../../shared/types/websocket';
 import { eventIngestionService } from '../../domain/events/eventIngestionService';
 import { mapAndBroadcast } from '../../realtime/wsMessages';
 import { receiversRepo } from '../../db/repositories/receiversRepo';
+import { liveSnapshotRepo } from '../../db/repositories/liveSnapshotRepo';
 import { RECEIVER_STATUSES } from '../../../shared/constants/statuses';
 
 const logger = subsystemLoggers.adapter;
@@ -97,6 +98,14 @@ export async function initializeAdapters() {
 
   const events = {
     onPositionUpdate: (update) => {
+      try {
+        liveSnapshotRepo.upsertAsset(update);
+      } catch (error) {
+        logger.error('live_asset_snapshot_failed', `Failed to persist live asset ${update.assetId}`, error as Error, {
+          assetType: update.assetType,
+          source: update.source
+        });
+      }
       const now = Date.now();
       const lastSentAt = lastPositionBroadcastByAsset.get(update.assetId) ?? 0;
       if (now - lastSentAt < POSITION_BROADCAST_MIN_INTERVAL_MS) {
@@ -159,6 +168,13 @@ export async function initializeAdapters() {
       });
     },
     onAlert: (alert) => {
+      try {
+        liveSnapshotRepo.upsertAlert(alert);
+      } catch (error) {
+        logger.error('live_alert_snapshot_failed', `Failed to persist live alert ${alert.alertId}`, error as Error, {
+          source: alert.source
+        });
+      }
       logger.info('weather_alert', `Weather alert from ${alert.source}`, {
         alertId: alert.alertId,
         type: alert.type,

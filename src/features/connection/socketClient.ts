@@ -1,4 +1,5 @@
 import { useConnectionStore } from './store';
+import { getWebSocketUrl } from '../../lib/runtimeConfig';
 
 type MessageHandler = (type: string, payload: any) => void;
 
@@ -19,9 +20,12 @@ class SocketClient {
     setStatus('connecting');
     this.intentionalClose = false;
 
-    const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
-    const wsUrl = `${protocol}//${window.location.host}`;
-    
+    const wsUrl = getWebSocketUrl();
+    if (!wsUrl) {
+      setStatus('polling');
+      return;
+    }
+
     this.ws = new WebSocket(wsUrl);
 
     this.ws.onopen = () => {

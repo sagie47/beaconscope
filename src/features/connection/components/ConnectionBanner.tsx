@@ -7,6 +7,15 @@ export function ConnectionBanner() {
 
   if (status === 'connected') return null;
 
+  if (status === 'polling') {
+    return (
+      <div className="absolute top-0 left-0 w-full z-[2000] bg-amber-900/20 border-b border-amber-500/50 backdrop-blur-md text-amber-400 px-4 py-1.5 flex items-center justify-center text-[10px] font-mono uppercase tracking-[0.2em] shadow-[0_2px_15px_rgba(245,158,11,0.15)]">
+        <WifiOff className="w-3.5 h-3.5 mr-2" />
+        /POLLING_MODE // LIVE SNAPSHOT SYNC // WS_OPTIONAL
+      </div>
+    );
+  }
+
   return (
     <div className="absolute top-0 left-0 w-full z-[2000] bg-red-900/20 border-b border-red-500/50 backdrop-blur-md text-red-500 px-4 py-1.5 flex items-center justify-center text-[10px] font-mono uppercase tracking-[0.2em] shadow-[0_2px_15px_rgba(239,68,68,0.15)]">
       <WifiOff className="w-3.5 h-3.5 mr-2 animate-pulse" />

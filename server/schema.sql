@@ -127,9 +127,41 @@ CREATE TABLE IF NOT EXISTS alert_history (
   resolved_at DATETIME
 );
 
+CREATE TABLE IF NOT EXISTS live_assets (
+  asset_id TEXT PRIMARY KEY,
+  asset_type TEXT NOT NULL,
+  source TEXT NOT NULL,
+  lat REAL NOT NULL,
+  lng REAL NOT NULL,
+  heading REAL,
+  speed REAL,
+  altitude REAL,
+  timestamp DATETIME NOT NULL,
+  metadata_json TEXT,
+  updated_at DATETIME NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS live_alerts (
+  alert_id TEXT PRIMARY KEY,
+  source TEXT NOT NULL,
+  type TEXT NOT NULL,
+  severity TEXT NOT NULL,
+  certainty TEXT NOT NULL,
+  urgency TEXT NOT NULL,
+  headline TEXT NOT NULL,
+  description TEXT NOT NULL,
+  polygon_json TEXT,
+  coordinates_json TEXT,
+  timestamp DATETIME NOT NULL,
+  expires DATETIME NOT NULL,
+  updated_at DATETIME NOT NULL
+);
+
 CREATE INDEX IF NOT EXISTS idx_operator_actions_incident ON operator_actions(incident_id);
 CREATE INDEX IF NOT EXISTS idx_audit_log_entity ON audit_log(entity_type, entity_id);
 CREATE INDEX IF NOT EXISTS idx_audit_log_created ON audit_log(created_at);
 CREATE INDEX IF NOT EXISTS idx_system_health_component ON system_health(component);
 CREATE INDEX IF NOT EXISTS idx_system_health_recorded ON system_health(recorded_at);
 CREATE INDEX IF NOT EXISTS idx_alert_history_triggered ON alert_history(triggered_at);
+CREATE INDEX IF NOT EXISTS idx_live_assets_type_timestamp ON live_assets(asset_type, timestamp);
+CREATE INDEX IF NOT EXISTS idx_live_alerts_expires ON live_alerts(expires);

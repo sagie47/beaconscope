@@ -10,6 +10,7 @@ import { useReceivers } from "../../receivers/hooks";
 import { ConnectionBanner } from "../../connection/components/ConnectionBanner";
 import { ToastContainer } from "../../notifications/components/ToastContainer";
 import { buildSarIntel } from "../sar";
+import { apiFetch } from "../../../lib/runtimeConfig";
 
 export function OperationsDashboardView() {
   const [searchParams, setSearchParams] = useSearchParams();
@@ -293,7 +294,7 @@ export function OperationsDashboardView() {
                 <button
                   onClick={async () => {
                     try {
-                      await fetch('/api/demo/incident', { method: 'POST' });
+                      await apiFetch('/api/demo/incident', { method: 'POST' });
                     } catch (e) {
                       console.error('Failed to generate demo incident:', e);
                     }

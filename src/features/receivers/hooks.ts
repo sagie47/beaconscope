@@ -3,13 +3,17 @@ import { fetchReceivers } from './api';
 import { useSocketSubscription } from '../connection/hooks';
 import { WEBSOCKET_EVENTS } from "@shared/types/websocket";
 import { ReceiverStation } from "@shared/types/receivers";
+import { useConnectionStore } from '../connection/store';
 
 export function useReceivers() {
   const queryClient = useQueryClient();
+  const connectionStatus = useConnectionStore((state) => state.status);
 
   const query = useQuery({
     queryKey: ['receivers'],
     queryFn: fetchReceivers,
+    refetchInterval: connectionStatus === 'connected' ? 60000 : 15000,
+    refetchOnWindowFocus: false,
   });
 
   useSocketSubscription((type, payload) => {

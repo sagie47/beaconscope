@@ -1,3 +1,5 @@
+import { apiFetch } from '../../lib/runtimeConfig';
+
 export interface AnalyticsData {
   activeIncidents: number;
   totalIncidents: number;
@@ -8,7 +10,7 @@ export interface AnalyticsData {
 }
 
 export async function fetchAnalytics(): Promise<AnalyticsData> {
-  const response = await fetch('/api/analytics');
+  const response = await apiFetch('/api/analytics');
   if (!response.ok) throw new Error('Failed to fetch analytics');
   return response.json();
 }

@@ -13,6 +13,18 @@ function cn(...inputs: (string | undefined | null | false)[]) {
   return twMerge(clsx(inputs));
 }
 
+function isCompactMobileViewport() {
+  if (typeof window === "undefined") {
+    return false;
+  }
+
+  const isNarrow = window.matchMedia("(max-width: 767px)").matches;
+  const isShortLandscapeTouch =
+    window.matchMedia("(pointer: coarse)").matches && window.matchMedia("(max-height: 500px)").matches;
+
+  return isNarrow || isShortLandscapeTouch;
+}
+
 function formatTrackAge(timestamp?: string) {
   if (!timestamp) return "unknown";
   const ageMs = Date.now() - Date.parse(timestamp);
@@ -146,6 +158,7 @@ export function MapView({
   const mapRef = useRef<MapRef>(null);
   const hoverFeatureKeyRef = useRef<string | null>(null);
   const cursorRef = useRef<string>("");
+  const [isCompactViewport, setIsCompactViewport] = useState(() => isCompactMobileViewport());
 
   const [hoverInfo, setHoverInfo] = useState<{
     lngLat: { lng: number, lat: number };
@@ -175,6 +188,38 @@ export function MapView({
   });
 
   const [searchAreaPolygon, setSearchAreaPolygon] = useState<GeoJSON.Feature | null>(null);
+
+  useEffect(() => {
+    if (typeof window === "undefined") {
+      return;
+    }
+
+    const narrowQuery = window.matchMedia("(max-width: 767px)");
+    const shortLandscapeQuery = window.matchMedia("(pointer: coarse) and (max-height: 500px)");
+    const updateViewportMode = () => setIsCompactViewport(isCompactMobileViewport());
+
+    updateViewportMode();
+    narrowQuery.addEventListener("change", updateViewportMode);
+    shortLandscapeQuery.addEventListener("change", updateViewportMode);
+    window.addEventListener("resize", updateViewportMode);
+
+    return () => {
+      narrowQuery.removeEventListener("change", updateViewportMode);
+      shortLandscapeQuery.removeEventListener("change", updateViewportMode);
+      window.removeEventListener("resize", updateViewportMode);
+    };
+  }, []);
+
+  const initialViewState = useMemo(
+    () => ({
+      longitude: 10,
+      latitude: 35,
+      zoom: isCompactViewport ? 1.55 : 2.5,
+      pitch: isCompactViewport ? 28 : 45,
+      bearing: 0,
+    }),
+    [isCompactViewport],
+  );
 
   const toggleLayer = (layer: keyof typeof layerVisibility) => {
     setLayerVisibility(prev => ({ ...prev, [layer]: !prev[layer] }));
@@ -437,12 +482,12 @@ export function MapView({
     if (selectedIncident && mapRef.current) {
       mapRef.current.flyTo({
         center: [selectedIncident.estimatedLng, selectedIncident.estimatedLat],
-        zoom: 6,
-        pitch: mapDimension === "3d" ? 45 : 0,
+        zoom: isCompactViewport ? 4.8 : 6,
+        pitch: mapDimension === "3d" ? (isCompactViewport ? 28 : 45) : 0,
         duration: 1500,
       });
     }
-  }, [selectedIncident, mapDimension]);
+  }, [isCompactViewport, selectedIncident, mapDimension]);
 
   useEffect(() => {
     if (!focusTarget?.center || !mapRef.current) {
@@ -450,10 +495,11 @@ export function MapView({
     }
 
     setShowFocusPulse(true);
+    const targetZoom = focusTarget.zoom ?? 6;
     mapRef.current.flyTo({
       center: [focusTarget.center.lng, focusTarget.center.lat],
-      zoom: focusTarget.zoom ?? 6,
-      pitch: mapDimension === "3d" ? 45 : 0,
+      zoom: isCompactViewport ? Math.min(targetZoom, 4.8) : targetZoom,
+      pitch: mapDimension === "3d" ? (isCompactViewport ? 28 : 45) : 0,
       duration: 1200,
     });
 
@@ -462,7 +508,7 @@ export function MapView({
     }, 2200);
 
     return () => window.clearTimeout(timer);
-  }, [focusTarget?.nonce, focusTarget?.center, focusTarget?.zoom, mapDimension]);
+  }, [focusTarget?.nonce, focusTarget?.center, focusTarget?.zoom, isCompactViewport, mapDimension]);
 
   useEffect(() => {
     const map = mapRef.current;
@@ -471,11 +517,11 @@ export function MapView({
     }
 
     map.easeTo({
-      pitch: mapDimension === "3d" ? 45 : 0,
+      pitch: mapDimension === "3d" ? (isCompactViewport ? 28 : 45) : 0,
       bearing: 0,
       duration: 450,
     });
-  }, [mapDimension]);
+  }, [isCompactViewport, mapDimension]);
 
   useEffect(() => {
     const map = mapRef.current;
@@ -665,13 +711,7 @@ export function MapView({
       <Map
         ref={mapRef}
         mapboxAccessToken={MAPBOX_TOKEN}
-        initialViewState={{
-          longitude: 10,
-          latitude: 35,
-          zoom: 2.5,
-          pitch: 45,
-          bearing: 0,
-        }}
+        initialViewState={initialViewState}
         reuseMaps={true}
         mapStyle={mapStyle === "satellite" ? "mapbox://styles/mapbox/satellite-streets-v12" : "mapbox://styles/mapbox/dark-v11"}
         projection={mapDimension === "3d" ? "globe" : "mercator"}

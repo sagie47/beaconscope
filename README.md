@@ -8,7 +8,7 @@ BeaconScope is a real-time, full-stack beacon monitoring and incident response c
 graph TD
     subgraph Client [Frontend - React/Vite]
         UI[Operations Dashboard]
-        Map[Live Map - Leaflet]
+        Map[Live Map - Mapbox GL]
         Feed[Event Feed]
         Replay[Replay Mode]
         UI --- Map
@@ -38,9 +38,57 @@ graph TD
 - **Infrastructure Health**: Monitor the status, packet delay, and heartbeat of the global receiver network.
 - **Operational Analytics**: View system performance, active incident counts, and false positive rates.
 
+## Deployment
+
+BeaconScope is no longer a pure single-process Vercel app.
+
+- The React/Vite frontend can be deployed to Vercel.
+- The live ingestion adapters, SQLite database, cleanup jobs, and WebSocket server must run on a persistent Node host.
+- The frontend is designed to work in two modes:
+  - direct same-origin mode for local/full-stack development
+  - split frontend/backend mode for Vercel plus an external Node backend
+
+### Frontend on Vercel
+
+Set these environment variables in Vercel:
+
+```bash
+VITE_API_BASE_URL=https://your-backend.example.com
+VITE_WS_URL=wss://your-backend.example.com
+```
+
+If you want to disable WebSockets and rely on snapshot polling instead:
+
+```bash
+VITE_API_BASE_URL=https://your-backend.example.com
+VITE_WS_URL=disabled
+```
+
+The included [`vercel.json`](./vercel.json) rewrites all routes to `index.html` so React Router paths like `/operations` and `/replay/:id` keep working on refresh.
+
+### Persistent backend
+
+Run the Node backend on a host that supports long-lived processes. It is responsible for:
+
+- adapter ingestion
+- SQLite persistence
+- REST APIs
+- WebSocket broadcasting
+- scheduled cleanup and health checks
+
+Required environment variables for the backend:
+
+```bash
+PORT=3000
+ALLOWED_ORIGINS=https://your-vercel-app.vercel.app
+LIVE_ASSET_RETENTION_MINUTES=20
+```
+
+Because the backend entrypoint is TypeScript, `npm start` now runs `tsx server.ts` so hosts like Railway, Render, Fly, or a VPS can boot the service directly.
+
 ## Tech Stack
 
-- **Frontend**: React 18, Vite, Tailwind CSS, Lucide React, React-Leaflet, Recharts, date-fns.
+- **Frontend**: React 19, Vite, Tailwind CSS, Lucide React, React Map GL / Mapbox GL, Recharts, date-fns.
 - **Backend**: Express, Node.js, `ws` (WebSockets), `better-sqlite3`.
 - **Database**: SQLite (in-memory/file-based for easy setup).
 
@@ -57,6 +105,21 @@ graph TD
    ```
 
 3. Open `http://localhost:3000` in your browser.
+
+## Split-deployment local smoke test
+
+To simulate a Vercel-style frontend locally:
+
+1. Run the backend:
+   ```bash
+   npm start
+   ```
+2. In a second shell, run the frontend against it:
+   ```bash
+   VITE_API_BASE_URL=http://localhost:3000 VITE_WS_URL=ws://localhost:3000 vite
+   ```
+
+If WebSockets are unavailable, the frontend will fall back to polling `/api/live/snapshot` and show `POLLING_MODE` in the connection banner.
 
 ## Data Model
 

@@ -1,5 +1,6 @@
 import { subsystemLoggers } from '../app/logger';
 import { auditRepo } from '../db/repositories/auditRepo';
+import { liveSnapshotRepo } from '../db/repositories/liveSnapshotRepo';
 import { systemHealthRepo } from '../db/repositories/systemHealthRepo';
 import { featureFlags } from '../app/featureFlags';
 
@@ -8,6 +9,8 @@ const logger = subsystemLoggers.job;
 export interface CleanupResult {
   auditDeleted: number;
   healthDeleted: number;
+  liveAssetsDeleted: number;
+  liveAlertsDeleted: number;
 }
 
 export async function runCleanup(): Promise<CleanupResult> {
@@ -15,7 +18,9 @@ export async function runCleanup(): Promise<CleanupResult> {
 
   const result: CleanupResult = {
     auditDeleted: 0,
-    healthDeleted: 0
+    healthDeleted: 0,
+    liveAssetsDeleted: 0,
+    liveAlertsDeleted: 0,
   };
 
   try {
@@ -35,9 +40,19 @@ export async function runCleanup(): Promise<CleanupResult> {
     result.healthDeleted = systemHealthRepo.deleteOlderThan(healthCutoff.toISOString());
     logger.info('health_cleanup', `Deleted ${result.healthDeleted} health records older than 7 days`);
 
+    const liveAssetsCutoff = new Date();
+    liveAssetsCutoff.setHours(liveAssetsCutoff.getHours() - 6);
+    result.liveAssetsDeleted = liveSnapshotRepo.pruneAssetsOlderThan(liveAssetsCutoff.toISOString());
+
+    const liveAlertsCutoff = new Date();
+    liveAlertsCutoff.setDate(liveAlertsCutoff.getDate() - 1);
+    result.liveAlertsDeleted = liveSnapshotRepo.pruneAlertsExpiredBefore(liveAlertsCutoff.toISOString());
+
     logger.info('cleanup_job_complete', 'Cleanup job completed', {
       auditDeleted: result.auditDeleted,
-      healthDeleted: result.healthDeleted
+      healthDeleted: result.healthDeleted,
+      liveAssetsDeleted: result.liveAssetsDeleted,
+      liveAlertsDeleted: result.liveAlertsDeleted,
     });
   } catch (error) {
     logger.error('cleanup_job_failed', 'Cleanup job failed', error as Error);

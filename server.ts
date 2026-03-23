@@ -5,6 +5,7 @@ import path from 'path';
 import { initDb } from './server/db/client';
 import { setupApi } from './server/api';
 import { setupHealthRoutes } from './server/api/routes/health';
+import { setupLiveRoutes } from './server/api/routes/live';
 import { setupOperatorRoutes } from './server/api/routes/operators';
 import { setupAuditRoutes } from './server/api/routes/audit';
 import { startSimulation, stopSimulation, triggerDemoIncident } from './server/ingestion/simulator/simulatorEngine';
@@ -34,6 +35,11 @@ async function startServer() {
   app.disable('x-powered-by');
   app.set('trust proxy', 1);
 
+  const allowedOrigins = (process.env.ALLOWED_ORIGINS || '')
+    .split(',')
+    .map((value) => value.trim())
+    .filter(Boolean);
+
   app.use((req, res, next) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('X-Frame-Options', 'DENY');
@@ -41,6 +47,32 @@ async function startServer() {
     if (process.env.NODE_ENV === 'production') {
       res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
     }
+    next();
+  });
+
+  app.use((req, res, next) => {
+    const origin = req.headers.origin;
+    const originAllowed =
+      !!origin &&
+      (allowedOrigins.includes('*') || allowedOrigins.includes(origin));
+
+    if (originAllowed) {
+      res.setHeader('Access-Control-Allow-Origin', origin);
+      res.setHeader('Vary', 'Origin');
+      res.setHeader('Access-Control-Allow-Credentials', 'true');
+      res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+      res.setHeader('Access-Control-Allow-Methods', 'GET,POST,PATCH,OPTIONS');
+    }
+
+    if (req.method === 'OPTIONS') {
+      if (origin && !originAllowed) {
+        res.sendStatus(403);
+        return;
+      }
+      res.sendStatus(204);
+      return;
+    }
+
     next();
   });
 
@@ -63,6 +95,7 @@ async function startServer() {
 
   setupApi(app);
   setupHealthRoutes(app);
+  setupLiveRoutes(app);
   setupOperatorRoutes(app);
   setupAuditRoutes(app);
 
