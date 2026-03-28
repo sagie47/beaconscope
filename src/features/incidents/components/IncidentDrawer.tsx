@@ -45,7 +45,15 @@ export function IncidentDrawer({
   const queryClient = useQueryClient();
   const { data: actions = [] } = useIncidentActions(incident.id);
 
-  const operatorId = assignedTo.trim() || (incident as any).assignedTo || "ops-console";
+  const persistedOperatorId = ((incident as any).assignedTo || "").trim() || "ops-console";
+  const actionableStatuses: Incident["status"][] = [
+    INCIDENT_STATUSES.ACTIVE,
+    INCIDENT_STATUSES.CANDIDATE,
+    INCIDENT_STATUSES.HIGH_CONFIDENCE,
+  ];
+  const canResolve = actionableStatuses.includes(incident.status);
+  const canMarkFalsePositive = actionableStatuses.includes(incident.status);
+  const canEscalate = actionableStatuses.includes(incident.status);
 
   const refreshIncidentState = async () => {
     await Promise.all([
@@ -65,7 +73,7 @@ export function IncidentDrawer({
     try {
       await executeIncidentAction(incident.id, {
         actionType,
-        operatorId,
+        operatorId: persistedOperatorId,
         payload,
       });
       await refreshIncidentState();
@@ -395,7 +403,7 @@ export function IncidentDrawer({
                   reason: notes.trim() || "resolved_from_console",
                 })
               }
-              disabled={isUpdating || incident.status === "resolved"}
+              disabled={isUpdating || !canResolve}
               className="flex items-center justify-center py-2 px-3 bg-[#22c55e]/10 hover:bg-[#22c55e]/20 border border-[#22c55e]/30 text-[#22c55e] text-[10px] font-mono uppercase tracking-widest transition-colors disabled:opacity-50"
             >
               <CheckCircle className="w-3 h-3 mr-1.5" />
@@ -405,7 +413,7 @@ export function IncidentDrawer({
               onClick={() =>
                 handleOperatorAction("mark_false_positive", "Incident marked false positive")
               }
-              disabled={isUpdating || incident.status === "dismissed"}
+              disabled={isUpdating || !canMarkFalsePositive}
               className="flex items-center justify-center py-2 px-3 bg-[#666]/10 hover:bg-[#666]/20 border border-[#666]/30 text-[#999] text-[10px] font-mono uppercase tracking-widest transition-colors disabled:opacity-50"
             >
               <Ban className="w-3 h-3 mr-1.5" />
@@ -413,7 +421,7 @@ export function IncidentDrawer({
             </button>
             <button
               onClick={() => handleOperatorAction("escalate", "Incident escalated")}
-              disabled={isUpdating}
+              disabled={isUpdating || !canEscalate}
               className="col-span-2 flex items-center justify-center py-2 px-3 bg-[#f97316]/10 hover:bg-[#f97316]/20 border border-[#f97316]/30 text-[#f97316] text-[10px] font-mono uppercase tracking-widest transition-colors disabled:opacity-50"
             >
               <Siren className="w-3 h-3 mr-1.5" />
